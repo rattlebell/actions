@@ -1,2 +1,0 @@
-# Git for Windows would else check texts out with CRLF, and bash runs no script with those line ends.
-* text=auto eol=lf

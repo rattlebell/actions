@@ -1,5 +1,0 @@
-use bell_example_shout::shout_volume;
-
-fn main() -> u8 {
-    shout_volume()
-}
