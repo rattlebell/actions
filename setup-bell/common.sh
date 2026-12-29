@@ -20,7 +20,7 @@ fail() {
 }
 
 # The system of the runner as the releases of bell name it, such as linux-x64.
-find_system() {
+get_system_name() {
   printf '%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]'
 }
 

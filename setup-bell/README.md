@@ -72,15 +72,18 @@ Switch it on only in the job that runs `bell check`. GitHub never changes a save
 
 ## When it fails
 
-| Message                                                | What to do                                                                                                                            |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `bell has no build for this runner`                    | Take one of the [runners](#runners) above.                                                                                            |
-| `is no exact version of bell`                          | Write the version as npm does, such as `0.12.0`, without a `v` and without a range.                                                   |
-| `There is no bell`                                     | Pick a version from the [list on npm](https://www.npmjs.com/package/rattlebell?activeTab=versions).                                   |
-| `The download of … failed`                             | npm or GitHub did not answer. Run the job again.                                                                                      |
-| `has the SHA-256 …, not the expected`                  | Run the job again. When it stays, do not work around it: [report it](../SECURITY.md).                                                 |
-| `does not start on this runner`                        | In a container, take an image with glibc 2.28 or newer and libstdc++, so not Alpine.                                                  |
-| `Nothing is cached, since …`                           | A warning; `bell` is installed. Check the repository out first, set `working-directory`, or switch the cache off with `cache: false`. |
-| `The toolchain is not cached, since …`                 | A warning. Run `bell toolchain install` on your machine and commit `rattlebell.json` and `rattlebell.lock`.                           |
+| Message                                               | What to do                                                                                                                            |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `bell has no build for this runner`                   | Take one of the [runners](#runners) above.                                                                                            |
+| `is no exact version of bell`                         | Write the version as npm does, such as `0.12.0`, without a `v` and without a range.                                                   |
+| `There is no bell`                                    | Pick a version from the [list on npm](https://www.npmjs.com/package/rattlebell?activeTab=versions).                                   |
+| `The download of … failed`                            | npm or GitHub did not answer as it should. Run the job again.                                                                         |
+| `has the SHA-256 …, not the expected`                 | Run the job again. When it stays, do not work around it: [report it](../SECURITY.md).                                                 |
+| `The install script of bell … failed`                 | The lines above it say why. When a download failed, run the job again.                                                                |
+| `does not start on this runner`                       | In a container, take an image with glibc 2.28 or newer and libstdc++, so not Alpine.                                                  |
+| `Nothing is cached, since … holds no rattlebell.lock` | A warning; `bell` is installed. Check the repository out first, set `working-directory`, or switch the cache off with `cache: false`. |
+| `Nothing is cached, since … RATTLEBELL_HOME`          | A warning; `bell` is installed. Set `RATTLEBELL_HOME` to an absolute path without a wildcard, `.`, or `..`.                           |
+| `The cache may not be restored, since …`              | A warning. On a runner of your own, give the folder it names to the user the runner works as.                                         |
+| `The toolchain is not cached, since …`                | A warning. Run `bell toolchain install` on your machine and commit `rattlebell.json` and `rattlebell.lock`.                           |
 
 In a container, the image has to bring `bash`, `curl`, `jq`, `openssl`, and `tar`.

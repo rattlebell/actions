@@ -1,12 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { createEnvironment, createSandbox, runScript, toBashPath } from './sandbox.mjs';
+import { assertFailed, buildEnvironment, createSandbox, readLines, runScript, toBashPath } from './sandbox.mjs';
 
 const curlStandInPath = fileURLToPath(new URL('stand-ins/curl', import.meta.url));
 
@@ -27,9 +36,9 @@ const archiveUrl = `${releaseUrl}/${machine.archiveName}`;
 const wrongChecksum = '0'.repeat(64);
 
 // A full commit, since a branch or a tag could move to another script.
-const installScriptPattern = isWindows
-  ? /^https:\/\/raw\.githubusercontent\.com\/rattlebell\/rattlebell\/[0-9a-f]{40}\/apps\/cli\/install\.ps1$/
-  : /^https:\/\/raw\.githubusercontent\.com\/rattlebell\/rattlebell\/[0-9a-f]{40}\/apps\/cli\/install\.sh$/;
+const installScriptPattern = new RegExp(
+  `^https://raw\\.githubusercontent\\.com/rattlebell/rattlebell/[0-9a-f]{40}/apps/cli/install\\.${isWindows ? 'ps1' : 'sh'}$`,
+);
 
 const createInstallSandbox = (testContext) => {
   const sandbox = createSandbox(testContext);
@@ -55,17 +64,26 @@ const writeManifest = (sandbox, url, manifest) => writeRoute(sandbox, url, { bod
 
 const createArchive = (sandbox, bellScript) => {
   const sourcePath = path.join(sandbox.folderPath, 'archive');
+  const otherFileNames = isWindows ? ['b.cmd', 'rattlebell.cmd'] : ['b', 'rattlebell'];
   mkdirSync(sourcePath);
   writeFileSync(path.join(sourcePath, 'bell'), bellScript, { mode: 0o755 });
+
+  for (const fileName of otherFileNames) {
+    const filePath = path.join(sourcePath, fileName);
+
+    if (isWindows) {
+      writeFileSync(filePath, '@"%~dp0bell.exe" %*\r\n');
+    } else {
+      symlinkSync('bell', filePath);
+    }
+  }
 
   // The tar of Windows writes a zip, the one of Git does not.
   const [command, options] = isWindows
     ? [path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-a', '-cf']]
     : ['tar', ['-czf']];
-  const result = spawnSync(command, [...options, machine.archiveName, '-C', 'archive', 'bell'], {
-    cwd: sandbox.folderPath,
-    encoding: 'utf8',
-  });
+  const commandArguments = [...options, machine.archiveName, '-C', 'archive', 'bell', ...otherFileNames];
+  const result = spawnSync(command, commandArguments, { cwd: sandbox.folderPath, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
 
   return readFileSync(path.join(sandbox.folderPath, machine.archiveName));
@@ -93,16 +111,7 @@ const runInstall = (sandbox, { version = '0.12.0', os = machine.os, architecture
     CURL_REQUESTS_FILE: toBashPath(requestsPath),
   });
 
-  return { ...run, requests: readFileSync(requestsPath, 'utf8').split('\n').slice(0, -1) };
-};
-
-const assertFailed = (run, messagePart) => {
-  assert.equal(run.status, 1, run.errorLog);
-  const errors = run.errorLog.split('\n').filter((line) => line.startsWith('::error title=setup-bell::'));
-  assert.equal(errors.length, 1, run.errorLog);
-  assert.ok(errors[0].includes(messagePart), `${errors[0]} does not name ${messagePart}`);
-  assert.deepEqual(run.pathLines, []);
-  assert.deepEqual(run.outputLines, []);
+  return { ...run, requests: readLines(requestsPath) };
 };
 
 for (const { version, requestedManifestUrl } of [
@@ -118,16 +127,19 @@ for (const { version, requestedManifestUrl } of [
 
     assert.equal(run.status, 0, run.errorLog);
     assert.deepEqual(run.requests, [requestedManifestUrl, checksumsUrl, archiveUrl]);
-    assert.deepEqual(run.outputLines, ['version=0.12.0']);
+    assert.deepEqual(run.outputs, { version: '0.12.0' });
     assert.equal(run.pathLines.length, 1);
 
     const [binFolderPath] = run.pathLines;
     assert.match(binFolderPath, isWindows ? /^[A-Za-z]:\\/ : /^\//);
-    const bell = spawnSync('bash', ['-c', 'bell --version'], {
-      encoding: 'utf8',
-      env: createEnvironment(binFolderPath),
-    });
-    assert.equal(bell.stdout, '0.12.0\n', bell.stderr);
+
+    for (const commandName of ['bell', 'b', 'rattlebell']) {
+      const command = spawnSync('bash', ['-c', `${commandName} --version`], {
+        encoding: 'utf8',
+        env: buildEnvironment(binFolderPath),
+      });
+      assert.equal(command.stdout, '0.12.0\n', command.stderr);
+    }
   });
 }
 
@@ -235,17 +247,25 @@ for (const version of [
 }
 
 test('escapes a percent sign, so the runner decodes no line break from a refused version', (testContext) => {
-  assertFailed(runInstall(createInstallSandbox(testContext), { version: '0.12.0%0A::warning::x' }), '0.12.0%250A::warning::x');
+  const run = runInstall(createInstallSandbox(testContext), { version: '0.12.0%0A::warning::x' });
+
+  assertFailed(run, '0.12.0%250A::warning::x');
 });
 
-for (const manifest of [{ version: '../../x' }, { version: 'v0.12.0' }, { version: '0.12.0\n::warning::x' }, {}]) {
-  test(`refuses the answer ${JSON.stringify(manifest)} of npm before it reaches an address`, (testContext) => {
+for (const body of [
+  '{"version":"../../x"}',
+  '{"version":"v0.12.0"}',
+  '{"version":"0.12.0\\n::warning::x"}',
+  '{}',
+  '<!doctype html><title>Proxy</title>',
+]) {
+  test(`refuses the answer ${body} of npm before it reaches an address`, (testContext) => {
     const sandbox = createInstallSandbox(testContext);
-    writeManifest(sandbox, manifestUrl, manifest);
+    writeRoute(sandbox, manifestUrl, { body });
 
     const run = runInstall(sandbox);
 
-    assertFailed(run, 'no exact version');
+    assertFailed(run, `The download of ${manifestUrl} failed, since the answer names no version of bell.`);
     assert.deepEqual(run.requests, [manifestUrl]);
   });
 }

@@ -18,7 +18,7 @@ INSTALL_PS1_SHA256='acb48c81b9e43d61e397516803462694b24cc74b5890f5db436dad5eae86
 download() {
   local status
   status="$(curl --silent --show-error --location --proto '=https' --proto-redir '=https' --connect-timeout 20 \
-    --retry 3 --retry-all-errors --output "$2" --write-out '%{http_code}' "$1")" ||
+    --retry 3 --retry-connrefused --output "$2" --write-out '%{http_code}' "$1")" ||
     fail "The download of $1 failed; the line above says why."
 
   case "$status" in
@@ -37,9 +37,8 @@ download_verified() {
   [ "$actual" = "$3" ] || fail "$1 has the SHA-256 $actual, not the expected $3. Nothing of it was installed."
 }
 
-assert_exact_version() {
-  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
-    fail "\"$1\" is no exact version of bell. Write one such as 0.12.0, without a leading v, or latest."
+is_exact_version() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
 }
 
 # The path as a program of the system reads it; the ones of Git Bash name no drive.
@@ -52,18 +51,32 @@ to_native_path() {
 }
 
 install_binary() {
+  local checksum="$1"
   printf 'Installing bell %s from its release, as %s.\n' "$version" "$archive_name"
-  download_verified "$release_url/$archive_name" "$download_folder/$archive_name" "$1"
+  download_verified "$release_url/$archive_name" "$download_folder/$archive_name" "$checksum"
 
-  if [ "$RUNNER_OS" = 'Windows' ]; then
-    unzip -q "$download_folder/$archive_name" -d "$bin_folder"
-  else
-    tar -xzf "$download_folder/$archive_name" -C "$bin_folder"
-  fi
+  case "$archive_name" in
+    *.zip)
+      unzip -q "$download_folder/$archive_name" -d "$bin_folder"
+      write_bash_commands
+      ;;
+    *.tar.gz) tar -xzf "$download_folder/$archive_name" -C "$bin_folder" ;;
+  esac
+}
+
+# The zip starts b and rattlebell by a .cmd, which Git Bash finds only under its whole name.
+write_bash_commands() {
+  local name
+
+  for name in b rattlebell; do
+    # shellcheck disable=SC2016 # The command expands them, not this script.
+    printf '#!/bin/sh\nexport RATTLEBELL_CALLED_AS=%s\nexec "${0%%/*}/bell" "$@"\n' "$name" >"$bin_folder/$name"
+  done
 }
 
 install_npm_package() {
-  printf 'Installing bell %s from npm, since %s.\n' "$version" "$1"
+  local reason="$1"
+  printf 'Installing bell %s from npm, since %s.\n' "$version" "$reason"
   local scripts_url="https://raw.githubusercontent.com/rattlebell/rattlebell/$INSTALL_SCRIPTS_COMMIT/apps/cli"
   local installer
 
@@ -84,33 +97,29 @@ install_npm_package() {
     fail "The install script of bell $version failed; the lines above say why."
 }
 
-system="$(find_system)"
+system="$(get_system_name)"
 
 case " $SUPPORTED_SYSTEMS " in
   *" $system "*) ;;
   *) fail "bell has no build for this runner, $system. It runs on ${SUPPORTED_SYSTEMS// /, }." ;;
 esac
 
-if [ "$SETUP_BELL_VERSION" != 'latest' ]; then
-  assert_exact_version "$SETUP_BELL_VERSION"
+if [ "$SETUP_BELL_VERSION" != 'latest' ] && ! is_exact_version "$SETUP_BELL_VERSION"; then
+  fail "\"$SETUP_BELL_VERSION\" is no exact version of bell. Write one such as 0.12.0, without a leading v, or latest."
 fi
 
-if [ "$RUNNER_OS" = 'Windows' ]; then
-  temp_folder="$(cygpath --unix "$RUNNER_TEMP")"
-else
-  temp_folder="$RUNNER_TEMP"
-fi
-
-# A folder of its own for each call, so a second one in the same job replaces no bell that runs.
-install_folder="$(mktemp -d "$temp_folder/setup-bell.XXXXXX")"
+# A folder of its own for each call, so a second one in the same job replaces no bell that runs. PWD holds the path as
+# Git Bash reads it, where RUNNER_TEMP names a drive.
+install_folder="$(cd "$RUNNER_TEMP" && mktemp -d "$PWD/setup-bell.XXXXXX")"
 bin_folder="$install_folder/bin"
 download_folder="$install_folder/download"
 mkdir "$bin_folder" "$download_folder"
 
-download "https://registry.npmjs.org/rattlebell/$SETUP_BELL_VERSION" "$download_folder/manifest.json" ||
+manifest_url="https://registry.npmjs.org/rattlebell/$SETUP_BELL_VERSION"
+download "$manifest_url" "$download_folder/manifest.json" ||
   fail "There is no bell $SETUP_BELL_VERSION. https://www.npmjs.com/package/rattlebell?activeTab=versions lists every version."
-version="$(read_json '.version' "$download_folder/manifest.json")"
-assert_exact_version "$version"
+version="$(read_json '.version' "$download_folder/manifest.json")" || version=''
+is_exact_version "$version" || fail "The download of $manifest_url failed, since the answer names no version of bell."
 
 release_url="https://github.com/rattlebell/rattlebell/releases/download/cli-v$version"
 archive_name="bell-$system.tar.gz"

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,15 +7,24 @@ import { fileURLToPath } from 'node:url';
 
 const actionFolderPath = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-export const readActionFile = (name) => readFileSync(path.join(actionFolderPath, name), 'utf8');
+export const readActionValues = (key) => {
+  const action = readFileSync(path.join(actionFolderPath, 'action.yml'), 'utf8');
+
+  return [...action.matchAll(new RegExp(`^\\s*(?:- )?${key}:(.*)$`, 'gm'))].map(([, value]) => value.trim());
+};
 
 // Git Bash reads a Windows path with forward slashes.
 export const toBashPath = (nativePath) => nativePath.replaceAll(path.sep, '/');
 
-const readLines = (filePath) => readFileSync(filePath, 'utf8').split('\n').filter((line) => line !== '');
+export const readLines = (filePath) => readFileSync(filePath, 'utf8').split('\n').filter((line) => line !== '');
+
+const readOutputs = (filePath) =>
+  Object.fromEntries(
+    readLines(filePath).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+  );
 
 // Windows holds Path and PATH as one variable, so the inherited spelling has to go before PATH is set.
-export const createEnvironment = (firstCommandsFolderPath) => {
+export const buildEnvironment = (firstCommandsFolderPath) => {
   const inherited = Object.entries(process.env).filter(
     ([name]) => !/^(path|bash_env|cdpath|(setup_bell|rattlebell|github|runner)_.*)$/i.test(name),
   );
@@ -57,7 +67,7 @@ export const runScript = (sandbox, scriptName, environment) => {
     cwd: sandbox.workspacePath,
     encoding: 'utf8',
     env: {
-      ...createEnvironment(sandbox.commandsPath),
+      ...buildEnvironment(sandbox.commandsPath),
       BASH_ENV: toBashPath(startFilePath),
       HOME: sandbox.folderPath,
       USERPROFILE: sandbox.folderPath,
@@ -76,7 +86,28 @@ export const runScript = (sandbox, scriptName, environment) => {
     status: result.status,
     log: result.stdout,
     errorLog: result.stderr,
-    outputLines: readLines(outputFilePath),
+    outputs: readOutputs(outputFilePath),
     pathLines: readLines(pathFilePath),
   };
+};
+
+const assertAnnotatedOnce = (run, level, messagePart) => {
+  const annotations = run.errorLog.split('\n').filter((line) => line.startsWith('::'));
+  assert.equal(annotations.length, 1, run.errorLog);
+
+  const [annotation] = annotations;
+  assert.ok(annotation.startsWith(`::${level} title=setup-bell::`), annotation);
+  assert.ok(annotation.includes(messagePart), `${annotation} does not name ${messagePart}`);
+};
+
+export const assertFailed = (run, messagePart) => {
+  assert.equal(run.status, 1, run.errorLog);
+  assertAnnotatedOnce(run, 'error', messagePart);
+  assert.deepEqual(run.pathLines, []);
+  assert.deepEqual(run.outputs, {});
+};
+
+export const assertWarned = (run, messagePart) => {
+  assert.equal(run.status, 0, run.errorLog);
+  assertAnnotatedOnce(run, 'warning', messagePart);
 };

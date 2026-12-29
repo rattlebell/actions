@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: setup-bell-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -24,9 +28,6 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    defaults: &bash
-      run:
-        shell: bash
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,8 +39,8 @@ jobs:
           package-manager-cache: false
       - run: node --test setup-bell/tests/*.test.mjs
 
-  # One value per run, which goes into the lockfile and with it into both cache keys, so no earlier run saved them. A
-  # job of its own, so that a rerun of a failed job keeps the value.
+  # One value per run, which goes into the lockfile and with it into both cache keys, so no earlier run saved a cache
+  # under them. A job of its own, so that a rerun of a failed job keeps the value.
   lockfile:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -57,7 +58,6 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    defaults: *bash
     steps:
       - *checkout
       # A frozen install does not compare this hash with the registry.
@@ -72,14 +72,17 @@ jobs:
       - &setup-latest
         id: setup
         uses: $/setup-bell
-        with:
+        with: &latest-inputs
           cache-toolchain: true
           working-directory: setup-bell/tests/project
-      - name: Expect the version of the output and no cache
+      # The store may hold what an earlier run cached, found by the restore key. The toolchain has no such key.
+      - name: Expect the version under each name and no cache of this lockfile
         run: |
-          [ "$(bell --version)" = "$VERSION" ]
+          for name in bell b rattlebell; do
+            [ "$("$name" --version)" = "$VERSION" ]
+          done
           [ "$CACHE_HIT" = 'false' ]
-          [ ! -e ~/.rattlebell/store ]
+          [ ! -e ~/.rattlebell/compilers ]
         env: &setup-outputs
           VERSION: ${{ steps.setup.outputs.version }}
           CACHE_HIT: ${{ steps.setup.outputs.cache-hit }}
@@ -104,7 +107,6 @@ jobs:
     strategy: *every-system
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    defaults: *bash
     steps:
       - *checkout
       - *own-lockfile
@@ -119,13 +121,21 @@ jobs:
         env: *setup-outputs
       - *expect-binary
       - *install-project
+      # The store stands now, read-only as bell leaves it, and the restore has to replace it.
+      - id: second-setup
+        uses: $/setup-bell
+        with: *latest-inputs
+      - name: Expect the cache over the store that stands
+        run: |
+          [ "$CACHE_HIT" = 'true' ]
+        env:
+          CACHE_HIT: ${{ steps.second-setup.outputs.cache-hit }}
 
   # The version keeps the install of the npm package under test, since its release holds no binaries.
   pinned-version:
     strategy: *every-system
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
-    defaults: *bash
     steps:
       - id: setup
         uses: $/setup-bell
@@ -155,17 +165,9 @@ jobs:
         with:
           version: 9.9.9
           cache: false
-      - id: malformed
-        continue-on-error: true
-        uses: $/setup-bell
-        with:
-          version: ^0.12.0
-          cache: false
-      - name: Expect both wrong versions to have failed and bell to stay
+      - name: Expect the wrong version to have failed and bell to stay
         run: |
           [ "$UNKNOWN" = 'failure' ]
-          [ "$MALFORMED" = 'failure' ]
           [ "$(bell --version)" = '0.12.0' ]
         env:
           UNKNOWN: ${{ steps.unknown.outcome }}
-          MALFORMED: ${{ steps.malformed.outcome }}

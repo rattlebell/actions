@@ -1,42 +1,39 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { createSandbox, readActionFile, runScript } from './sandbox.mjs';
+import { assertFailed, assertWarned, createSandbox, readActionValues, runScript, toBashPath } from './sandbox.mjs';
 
-const baseLockfile = {
-  formatVersion: 2,
-  packages: { bell_example_shout: { source: 'registry', version: '0.1.1' } },
-  toolchain: { compiler: { distribution: 'rattle-foundation', version: '0.1.0', target: 'x86_64-linux' } },
-  macToolchain: { compiler: { distribution: 'rattle-foundation', version: '0.1.0', target: 'arm64-macos' } },
-};
+const isWindows = process.platform === 'win32';
+
+const baseLockfile = JSON.parse(readFileSync(new URL('project/rattlebell.lock', import.meta.url), 'utf8'));
 const otherPackages = { bell_example_shout: { source: 'registry', version: '0.2.0' } };
 const otherToolchain = { compiler: { distribution: 'rattle-foundation', version: '0.2.0' } };
 
 const storeOutputs = ['store-path', 'store-key', 'store-restore-key'];
 const toolchainOutputs = ['toolchain-path', 'toolchain-key'];
 
-const planCache = (testContext, { lockfile = JSON.stringify(baseLockfile), environment = {} } = {}) => {
+const planCache = (
+  testContext,
+  { lockfile = JSON.stringify(baseLockfile), projectFolder = '.', environment = {} } = {},
+) => {
   const sandbox = createSandbox(testContext);
+  const projectFolderPath = path.join(sandbox.workspacePath, projectFolder);
+  mkdirSync(projectFolderPath, { recursive: true });
 
   if (lockfile !== null) {
-    writeFileSync(path.join(sandbox.workspacePath, 'rattlebell.lock'), lockfile);
+    writeFileSync(path.join(projectFolderPath, 'rattlebell.lock'), lockfile);
   }
 
-  const run = runScript(sandbox, 'plan-cache.sh', {
+  return runScript(sandbox, 'plan-cache.sh', {
     SETUP_BELL_CACHE: 'true',
     SETUP_BELL_CACHE_TOOLCHAIN: 'true',
-    SETUP_BELL_WORKING_DIRECTORY: '.',
+    SETUP_BELL_WORKING_DIRECTORY: projectFolder,
     RUNNER_OS: 'Linux',
     RUNNER_ARCH: 'X64',
     ...environment,
   });
-  const outputs = Object.fromEntries(
-    run.outputLines.map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
-  );
-
-  return { ...run, outputs };
 };
 
 const planOutputs = (testContext, options) => {
@@ -47,91 +44,66 @@ const planOutputs = (testContext, options) => {
   return run.outputs;
 };
 
-const assertWarned = (run, messagePart) => {
-  assert.equal(run.status, 0, run.errorLog);
-  assert.match(run.errorLog, /^::warning title=setup-bell::[^\r\n]+\n$/);
-  assert.ok(run.errorLog.includes(messagePart), run.errorLog);
-};
-
 const normalizePath = (writtenPath) =>
   path.posix.normalize(writtenPath.replaceAll('\\', '/')).replace(/\/$/, '').toLowerCase();
 
-const coversPath = (folderPath, filePath) =>
-  normalizePath(filePath) === normalizePath(folderPath) ||
-  normalizePath(filePath).startsWith(`${normalizePath(folderPath)}/`);
-
-for (const { name, environment, credentialsPath, storePath, compilersPath, skip = false } of [
+for (const { name, environment, homePath, skip = false } of [
   {
     name: 'the default home on Linux',
     environment: { HOME: '/home/runner' },
-    credentialsPath: '/home/runner/.rattlebell/credentials.json',
-    storePath: '/home/runner/.rattlebell/store',
-    compilersPath: '/home/runner/.rattlebell/compilers',
-    skip: process.platform === 'win32' && 'Git Bash rewrites HOME',
+    homePath: '/home/runner/.rattlebell',
+    skip: isWindows && 'Git Bash rewrites HOME',
   },
   {
     name: 'the default home on Windows',
     environment: { RUNNER_OS: 'Windows', USERPROFILE: 'C:\\Users\\runneradmin' },
-    credentialsPath: 'C:/Users/runneradmin/.rattlebell/credentials.json',
-    storePath: 'C:/Users/runneradmin/.rattlebell/store',
-    compilersPath: 'C:/Users/runneradmin/.rattlebell/compilers',
+    homePath: 'C:/Users/runneradmin/.rattlebell',
   },
   {
     name: 'an absolute RATTLEBELL_HOME',
     environment: { RATTLEBELL_HOME: '/opt/bell' },
-    credentialsPath: '/opt/bell/credentials.json',
-    storePath: '/opt/bell/store',
-    compilersPath: '/opt/bell/compilers',
+    homePath: '/opt/bell',
   },
   {
     name: 'a RATTLEBELL_HOME with a space',
     environment: { RATTLEBELL_HOME: '/opt/bell home' },
-    credentialsPath: '/opt/bell home/credentials.json',
-    storePath: '/opt/bell home/store',
-    compilersPath: '/opt/bell home/compilers',
+    homePath: '/opt/bell home',
   },
   {
     name: 'a RATTLEBELL_HOME with a trailing slash',
     environment: { RATTLEBELL_HOME: '/opt/bell/' },
-    credentialsPath: '/opt/bell/credentials.json',
-    storePath: '/opt/bell/store',
-    compilersPath: '/opt/bell/compilers',
+    homePath: '/opt/bell',
   },
   {
     name: 'a RATTLEBELL_HOME with a drive and backslashes',
     environment: { RUNNER_OS: 'Windows', RATTLEBELL_HOME: 'D:\\bell home\\' },
-    credentialsPath: 'D:/bell home/credentials.json',
-    storePath: 'D:/bell home/store',
-    compilersPath: 'D:/bell home/compilers',
+    homePath: 'D:/bell home',
   },
 ]) {
   test(`no cached path ever covers credentials.json: ${name}`, { skip }, (testContext) => {
-    const outputs = planOutputs(testContext,{ environment });
+    const outputs = planOutputs(testContext, { environment });
     const cachedPaths = Object.entries(outputs)
       .filter(([outputName]) => outputName.endsWith('-path'))
       .map(([, cachedPath]) => cachedPath);
 
-    for (const cachedPath of cachedPaths) {
-      assert.equal(coversPath(cachedPath, credentialsPath), false, `${cachedPath} covers ${credentialsPath}`);
-    }
-
-    assert.deepEqual(cachedPaths.map(normalizePath), [storePath, compilersPath].map(normalizePath));
+    assert.deepEqual(
+      cachedPaths.map(normalizePath),
+      [`${homePath}/store`, `${homePath}/compilers`].map(normalizePath),
+    );
   });
 }
 
 test('no cached path ever covers credentials.json: action.yml caches the planned paths alone', () => {
-  const action = readActionFile('action.yml');
-
-  assert.equal(action.match(/uses: actions\/cache/g).length, 2);
-  assert.deepEqual(
-    [...action.matchAll(/^\s*path:(.*)$/gm)].map(([, value]) => value.trim()),
-    ['${{ steps.cache-plan.outputs.store-path }}', '${{ steps.cache-plan.outputs.toolchain-path }}'],
-  );
+  assert.equal(readActionValues('uses').length, 2);
+  assert.deepEqual(readActionValues('path'), [
+    '${{ steps.cache-plan.outputs.store-path }}',
+    '${{ steps.cache-plan.outputs.toolchain-path }}',
+  ]);
 });
 
 test('the store key changes with the lockfile, and its restore key is its prefix', (testContext) => {
   const outputs = planOutputs(testContext);
-  const changed = planOutputs(testContext,{ lockfile: JSON.stringify({ ...baseLockfile, packages: otherPackages }) });
+  const changed = planOutputs(testContext, { lockfile: JSON.stringify({ ...baseLockfile, packages: otherPackages }) });
 
   assert.notEqual(changed['store-key'], outputs['store-key']);
   assert.equal(changed['store-restore-key'], outputs['store-restore-key']);
@@ -149,7 +121,7 @@ for (const { name, environment } of [
 ]) {
   test(`no cache is shared with another ${name}`, (testContext) => {
     const outputs = planOutputs(testContext);
-    const changed = planOutputs(testContext,{ environment });
+    const changed = planOutputs(testContext, { environment });
 
     assert.notEqual(changed['store-key'], outputs['store-key']);
     assert.notEqual(changed['toolchain-key'], outputs['toolchain-key']);
@@ -164,7 +136,7 @@ for (const { name, change, isSameKey } of [
 ]) {
   test(`the toolchain key ${name}`, (testContext) => {
     const outputs = planOutputs(testContext);
-    const changed = planOutputs(testContext,{ lockfile: JSON.stringify({ ...baseLockfile, ...change }) });
+    const changed = planOutputs(testContext, { lockfile: JSON.stringify({ ...baseLockfile, ...change }) });
 
     assert.notEqual(outputs['toolchain-key'], '');
     assert.equal(changed['toolchain-key'] === outputs['toolchain-key'], isSameKey);
@@ -173,10 +145,7 @@ for (const { name, change, isSameKey } of [
 
 test('the toolchain cache has no restore key', (testContext) => {
   assert.deepEqual(Object.keys(planOutputs(testContext)), [...storeOutputs, ...toolchainOutputs]);
-  assert.deepEqual(
-    [...readActionFile('action.yml').matchAll(/^\s*restore-keys:(.*)$/gm)].map(([, value]) => value.trim()),
-    ['${{ steps.cache-plan.outputs.store-restore-key }}'],
-  );
+  assert.deepEqual(readActionValues('restore-keys'), ['${{ steps.cache-plan.outputs.store-restore-key }}']);
 });
 
 for (const { cache, cacheToolchain, outputNames } of [
@@ -185,7 +154,7 @@ for (const { cache, cacheToolchain, outputNames } of [
   { cache: 'false', cacheToolchain: 'false', outputNames: [] },
 ]) {
   test(`cache ${cache} and cache-toolchain ${cacheToolchain} plan [${outputNames.join(', ')}]`, (testContext) => {
-    const outputs = planOutputs(testContext,{
+    const outputs = planOutputs(testContext, {
       environment: { SETUP_BELL_CACHE: cache, SETUP_BELL_CACHE_TOOLCHAIN: cacheToolchain },
     });
 
@@ -194,20 +163,46 @@ for (const { cache, cacheToolchain, outputNames } of [
 }
 
 test('plans for the lockfile of the working directory', (testContext) => {
-  const sandbox = createSandbox(testContext);
-  mkdirSync(path.join(sandbox.workspacePath, 'my project'));
-  writeFileSync(path.join(sandbox.workspacePath, 'my project', 'rattlebell.lock'), JSON.stringify(baseLockfile));
+  // The default home differs with each sandbox, and with it the paths.
+  const environment = { RATTLEBELL_HOME: '/opt/bell' };
 
-  const run = runScript(sandbox, 'plan-cache.sh', {
-    SETUP_BELL_CACHE: 'true',
-    SETUP_BELL_CACHE_TOOLCHAIN: 'false',
-    SETUP_BELL_WORKING_DIRECTORY: 'my project',
-    RUNNER_OS: 'Linux',
-    RUNNER_ARCH: 'X64',
+  assert.deepEqual(
+    planOutputs(testContext, { projectFolder: 'my project', environment }),
+    planOutputs(testContext, { environment }),
+  );
+});
+
+test('makes the store and the compilers that stand writable for a restore, and nothing beside them', (testContext) => {
+  const homePath = path.join(createSandbox(testContext).folderPath, 'bell home');
+  const versionFolderPaths = ['store', 'compilers'].map((name) => path.join(homePath, name, 'example', '0.1.1'));
+  const filePaths = versionFolderPaths.map((folderPath) => path.join(folderPath, 'file'));
+  const credentialsPath = path.join(homePath, 'credentials.json');
+
+  for (const folderPath of versionFolderPaths) {
+    mkdirSync(folderPath, { recursive: true });
+  }
+
+  for (const filePath of [...filePaths, credentialsPath]) {
+    writeFileSync(filePath, '');
+    chmodSync(filePath, 0o444);
+  }
+
+  for (const folderPath of versionFolderPaths) {
+    chmodSync(folderPath, 0o555);
+  }
+
+  const credentialsMode = statSync(credentialsPath).mode;
+
+  planOutputs(testContext, {
+    environment: { RATTLEBELL_HOME: toBashPath(homePath), RUNNER_OS: isWindows ? 'Windows' : 'Linux' },
   });
 
-  assert.equal(run.status, 0, run.errorLog);
-  assert.equal(run.outputLines.length, 3);
+  // The mode of a folder says nothing on Windows.
+  for (const writablePath of isWindows ? filePaths : [...versionFolderPaths, ...filePaths]) {
+    assert.notEqual(statSync(writablePath).mode & 0o200, 0, `${writablePath} is read-only`);
+  }
+
+  assert.equal(statSync(credentialsPath).mode, credentialsMode);
 });
 
 for (const { name, options, messagePart } of [
@@ -237,10 +232,11 @@ for (const { name, options, messagePart } of [
   })),
 ]) {
   test(`warns and caches nothing when ${name}`, (testContext) => {
-    const run = planCache(testContext,options);
+    const run = planCache(testContext, options);
 
     assertWarned(run, messagePart);
-    assert.deepEqual(run.outputLines, []);
+    assert.match(run.errorLog, /^[^\r\n]+\n$/);
+    assert.deepEqual(run.outputs, {});
   });
 }
 
@@ -249,10 +245,9 @@ for (const { name, lockfile } of [
   { name: 'is no JSON', lockfile: '<<<<<<< HEAD\n' },
 ]) {
   test(`plans the store alone and warns when the lockfile ${name}`, (testContext) => {
-    const run = planCache(testContext,{ lockfile });
+    const run = planCache(testContext, { lockfile });
 
-    assert.equal(run.status, 0, run.errorLog);
-    assert.match(run.errorLog, /^::warning title=setup-bell::.*toolchain/m);
+    assertWarned(run, 'toolchain');
     assert.deepEqual(Object.keys(run.outputs), storeOutputs);
   });
 }
@@ -263,12 +258,9 @@ for (const { inputName, variableName } of [
 ]) {
   for (const value of ['yes', 'True', '']) {
     test(`refuses the value "${value}" for ${inputName} and names the input`, (testContext) => {
-      const run = planCache(testContext,{ environment: { [variableName]: value } });
+      const run = planCache(testContext, { environment: { [variableName]: value } });
 
-      assert.equal(run.status, 1);
-      assert.match(run.errorLog, /^::error title=setup-bell::[^\r\n]+\n$/);
-      assert.ok(run.errorLog.includes(`input ${inputName} `), run.errorLog);
-      assert.deepEqual(run.outputLines, []);
+      assertFailed(run, `input ${inputName} `);
     });
   }
 }
