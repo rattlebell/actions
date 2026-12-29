@@ -57,7 +57,9 @@ install_binary() {
 
   case "$archive_name" in
     *.zip)
-      unzip -q "$download_folder/$archive_name" -d "$bin_folder"
+      # Git Bash brings no unzip, and its own tar reads no zip. The tar of Windows does.
+      "$(cygpath --sysdir)/tar.exe" -xf "$(to_native_path "$download_folder/$archive_name")" \
+        -C "$(to_native_path "$bin_folder")"
       write_bash_commands
       ;;
     *.tar.gz) tar -xzf "$download_folder/$archive_name" -C "$bin_folder" ;;
