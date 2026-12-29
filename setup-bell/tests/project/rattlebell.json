@@ -1,0 +1,12 @@
+{
+  "name": "setup_bell_project",
+  "version": "0.1.0",
+  "description": "The project the specs of setup-bell install and cache.",
+  "license": "Apache-2.0",
+  "private": true,
+  "root": "src/main.rt",
+  "rattle": "rattle-foundation@0.1.0-preview.4",
+  "dependencies": {
+    "bell_example_shout": "^0.1.1"
+  }
+}
