@@ -13,31 +13,6 @@ assert_boolean() {
   esac
 }
 
-# Prints the RATTLEBELL_HOME of the later steps, or .rattlebell in the home folder of the user, as bell does.
-find_home() {
-  local user_home="$HOME"
-
-  if [ "$RUNNER_OS" = 'Windows' ]; then
-    user_home="$USERPROFILE"
-  fi
-
-  local home="${RATTLEBELL_HOME-$user_home/.rattlebell}"
-
-  if [ "$RUNNER_OS" = 'Windows' ]; then
-    home=${home//\\//}
-  fi
-
-  printf '%s\n' "$home"
-}
-
-is_absolute() {
-  if [ "$RUNNER_OS" = 'Windows' ]; then
-    [[ "$1" =~ ^[A-Za-z]:/ ]]
-  else
-    [[ "$1" == /* ]]
-  fi
-}
-
 # Whether actions/cache takes the path as it stands: it reads its input as lines of patterns, and refuses . and ..
 is_plain_path() {
   case "$1/" in
@@ -59,10 +34,18 @@ if ! cd -- "$project_folder" 2>/dev/null || [ ! -f rattlebell.lock ]; then
   exit 0
 fi
 
-home="$(find_home)"
+# The home of the later steps: RATTLEBELL_HOME, or .rattlebell in the home folder of the user, as bell reads it.
+if [ "$RUNNER_OS" = 'Windows' ]; then
+  home="${RATTLEBELL_HOME-$USERPROFILE/.rattlebell}"
+  home=${home//\\//}
+  absolute_path='^[A-Za-z]:/'
+else
+  home="${RATTLEBELL_HOME-$HOME/.rattlebell}"
+  absolute_path='^/'
+fi
 
 # bell counts a relative path from the folder each command runs in, which this step cannot know.
-if ! is_absolute "$home"; then
+if ! [[ "$home" =~ $absolute_path ]]; then
   warn "Nothing is cached, since RATTLEBELL_HOME is \"$home\" and no absolute path."
   exit 0
 fi
