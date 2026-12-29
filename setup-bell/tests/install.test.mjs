@@ -99,7 +99,10 @@ const writeRelease = (sandbox, { bellScript = '#!/bin/sh\necho 0.12.0\n', checks
   });
 };
 
-const runInstall = (sandbox, { version = '0.12.0', os = machine.os, architecture = machine.architecture } = {}) => {
+const runInstall = (
+  sandbox,
+  { version = '0.12.0', os = machine.os, architecture = machine.architecture, environment = {} } = {},
+) => {
   const requestsPath = path.join(sandbox.folderPath, 'requests');
   writeFileSync(requestsPath, '');
 
@@ -109,6 +112,7 @@ const runInstall = (sandbox, { version = '0.12.0', os = machine.os, architecture
     RUNNER_ARCH: architecture,
     CURL_ROUTES_FOLDER: toBashPath(sandbox.routesPath),
     CURL_REQUESTS_FILE: toBashPath(requestsPath),
+    ...environment,
   });
 
   return { ...run, requests: readLines(requestsPath) };
@@ -282,6 +286,25 @@ for (const { os, architecture, systemName } of [
     assert.deepEqual(run.requests, []);
   });
 }
+
+test(
+  'names jq as the command the runner lacks, before any request',
+  { skip: isWindows && 'a symlink takes a right of its own on Windows' },
+  (testContext) => {
+    const sandbox = createInstallSandbox(testContext);
+    writeRelease(sandbox);
+
+    for (const commandName of ['bash', 'cat', 'dirname', 'mkdir', 'mktemp', 'tr']) {
+      const commandLookup = spawnSync('bash', ['-c', 'command -v "$0"', commandName], { encoding: 'utf8' });
+      symlinkSync(commandLookup.stdout.trim(), path.join(sandbox.commandsPath, commandName));
+    }
+
+    const run = runInstall(sandbox, { environment: { PATH: sandbox.commandsPath } });
+
+    assertFailed(run, 'lacks jq');
+    assert.deepEqual(run.requests, []);
+  },
+);
 
 for (const { name, bellScript, messagePart } of [
   { name: 'prints another version', bellScript: '#!/bin/sh\necho 0.11.0\n', messagePart: '0.11.0' },

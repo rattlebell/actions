@@ -108,6 +108,10 @@ if [ "$SETUP_BELL_VERSION" != 'latest' ] && ! is_exact_version "$SETUP_BELL_VERS
   fail "\"$SETUP_BELL_VERSION\" is no exact version of bell. Write one such as 0.12.0, without a leading v, or latest."
 fi
 
+for command_name in curl jq openssl tar; do
+  command -v "$command_name" >/dev/null || fail "This runner lacks $command_name, which the action needs."
+done
+
 # A folder of its own for each call, so a second one in the same job replaces no bell that runs. PWD holds the path as
 # Git Bash reads it, where RUNNER_TEMP names a drive.
 install_folder="$(cd "$RUNNER_TEMP" && mktemp -d "$PWD/setup-bell.XXXXXX")"

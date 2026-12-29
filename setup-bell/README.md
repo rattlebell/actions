@@ -75,6 +75,7 @@ Switch it on only in the job that runs `bell check`. GitHub never changes a save
 | Message                                               | What to do                                                                                                                            |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `bell has no build for this runner`                   | Take one of the [runners](#runners) above.                                                                                            |
+| `This runner lacks …`                                 | Take an image that brings the commands named below the table, or install them in a step before.                                       |
 | `is no exact version of bell`                         | Write the version as npm does, such as `0.12.0`, without a `v` and without a range.                                                   |
 | `There is no bell`                                    | Pick a version from the [list on npm](https://www.npmjs.com/package/rattlebell?activeTab=versions).                                   |
 | `The download of … failed`                            | npm or GitHub did not answer as it should. Run the job again.                                                                         |
