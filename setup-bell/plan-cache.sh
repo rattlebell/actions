@@ -81,8 +81,9 @@ if [ "$SETUP_BELL_CACHE_TOOLCHAIN" = 'true' ]; then
     make_writable "$bell_home/compilers"
     toolchains_hash="$(printf '%s' "$toolchains" | hash_sha256)"
     write_output toolchain-path "$bell_home/compilers"
+    # Without a restore key: another toolchain is of no use here, and its gigabytes would be saved with the new one.
     write_output toolchain-key "rattlebell-toolchain-$system-$toolchains_hash"
   else
-    warn 'The toolchain is not cached, since rattlebell.lock names none. Pin one with bell toolchain install.'
+    warn 'The toolchain is not cached, since rattlebell.lock is no JSON or names none. Pin one with bell toolchain install.'
   fi
 fi
